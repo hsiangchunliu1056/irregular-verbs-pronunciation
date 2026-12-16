@@ -6,6 +6,7 @@ const stopButton = document.querySelector('#stop-speaking');
 
 let activeButton = null;
 let speechSession = 0;
+let activeAudio = null;
 
 function normalize(value) {
   return value.toLocaleLowerCase().replaceAll(' ', '');
@@ -31,11 +32,13 @@ function americanSpeechText(text) {
 
 function spokenVerbForm(verb, form) {
   const word = verb[form];
-  return verb.id === 89 && form !== 'base' ? word.replace(/\bread\b/gi, 'red') : word;
+  return verb.id === 89 ? (form === 'base' ? 'reed' : 'red') : word;
 }
 
 function stopSpeaking() {
   speechSession += 1;
+  activeAudio?.pause();
+  activeAudio = null;
   if ('speechSynthesis' in window) speechSynthesis.cancel();
   if (activeButton) activeButton.classList.remove('is-speaking');
   activeButton = null;
@@ -66,6 +69,24 @@ function startSpeech(parts, button) {
     }
 
     const part = parts[currentPart++];
+    if (part.clip) {
+      const audio = new Audio(part.clip + '.wav');
+      activeAudio = audio;
+      audio.onended = () => {
+        if (session !== speechSession) return;
+        activeAudio = null;
+        currentPart += part.skip || 0;
+        speakNext();
+      };
+      audio.play().catch(() => {
+        if (session !== speechSession) return;
+        activeAudio = null;
+        part.clip = null;
+        currentPart--;
+        speakNext();
+      });
+      return;
+    }
     const spokenText = part.lang === 'en-US' ? americanSpeechText(part.text) : part.text;
     const utterance = new SpeechSynthesisUtterance(spokenText.replaceAll('/', ' or '));
     utterance.lang = part.lang;
@@ -83,9 +104,10 @@ function startSpeech(parts, button) {
   speakNext();
 }
 
-function speak(word, button, rate = 0.9, spokenWord = word) {
+function speak(word, button, rate = 0.9, spokenWord = word, clip = null) {
   setStatus(`正在播放：${word}`);
-  startSpeech([{ text: spokenWord, lang: 'en-US', rate }], button);
+  if (word === 'read') clip = spokenWord === 'red' ? 'read-past' : 'read-base';
+  startSpeech([{ text: spokenWord, lang: 'en-US', rate, clip }], button);
 }
 
 function speakPhonicsExample(button) {
@@ -97,7 +119,7 @@ function speakPhonicsExample(button) {
 function speakVerb(verb, button) {
   setStatus(`正在依序播放：${verb.base}、${verb.past}、${verb.participle}、${verb.meaning}`);
   startSpeech([
-    { text: spokenVerbForm(verb, 'base'), lang: 'en-US' },
+    { text: spokenVerbForm(verb, 'base'), lang: 'en-US', clip: verb.id === 89 ? 'read-all' : null, skip: 2 },
     { text: spokenVerbForm(verb, 'past'), lang: 'en-US' },
     { text: spokenVerbForm(verb, 'participle'), lang: 'en-US' },
     { text: verb.meaning, lang: 'zh-TW' },
@@ -229,10 +251,11 @@ function sentenceExample({ sentence, word, vowels = null }, verb, form) {
   button.type = 'button';
   button.setAttribute('aria-label', `播放例句：${sentence}`);
   appendAnnotatedText(button, sentence, word, vowels);
-  const spokenSentence = verb.id === 89 && form !== 'base'
-    ? sentence.replace(/\bread\b/i, 'red')
+  const spokenSentence = verb.id === 89
+    ? sentence.replace(/\bread\b/i, spokenVerbForm(verb, form))
     : sentence;
-  button.addEventListener('click', () => speak(sentence, button, 0.72, spokenSentence));
+  const clip = verb.id === 89 ? { base: 'read-present-example', past: 'read-past-example', participle: 'read-perfect-example' }[form] : null;
+  button.addEventListener('click', () => speak(sentence, button, 0.72, spokenSentence, clip));
   return button;
 }
 
